@@ -716,6 +716,9 @@ impl RTCPeerConnection {
             d = d.with_media(rejected_media_section(
                 transceiver.kind().to_string(),
                 mid_value,
+                ice_params,
+                dtls_role,
+                dtls_fingerprints,
             ));
             return Ok((d, false));
         }
@@ -1114,7 +1117,13 @@ impl RTCPeerConnection {
             candidates_added |= should_add_candidates;
 
             let should_add_id = if let Some(kind) = rejected_kind {
-                d = d.with_media(rejected_media_section(kind, m.mid.clone()));
+                d = d.with_media(rejected_media_section(
+                    kind,
+                    m.mid.clone(),
+                    ice_params,
+                    params.connection_role,
+                    &media_dtls_fingerprints,
+                ));
                 false
             } else if m.data {
                 let params = AddDataMediaSectionParams {
@@ -1204,8 +1213,15 @@ pub(crate) fn is_rejected(media: &MediaDescription) -> bool {
 }
 
 /// A port-0 "m=" section that keeps its mid, so the other side can match it.
-pub(crate) fn rejected_media_section(kind: String, mid: String) -> MediaDescription {
-    MediaDescription {
+/// A rejected line still carries the ICE and DTLS details, as Safari writes it.
+pub(crate) fn rejected_media_section(
+    kind: String,
+    mid: String,
+    ice_params: &RTCIceParameters,
+    dtls_role: ConnectionRole,
+    dtls_fingerprints: &[RTCDtlsFingerprint],
+) -> MediaDescription {
+    let mut media = MediaDescription {
         media_name: MediaName {
             media: kind,
             port: RangedPort {
@@ -1238,8 +1254,17 @@ pub(crate) fn rejected_media_section(kind: String, mid: String) -> MediaDescript
         encryption_key: None,
         attributes: vec![],
     }
+    .with_value_attribute(ATTR_KEY_CONNECTION_SETUP.to_owned(), dtls_role.to_string())
     .with_value_attribute(ATTR_KEY_MID.to_owned(), mid)
-    .with_property_attribute(RTCRtpTransceiverDirection::Inactive.to_string())
+    .with_ice_credentials(
+        ice_params.username_fragment.clone(),
+        ice_params.password.clone(),
+    )
+    .with_property_attribute(RTCRtpTransceiverDirection::Inactive.to_string());
+    for f in dtls_fingerprints {
+        media = media.with_fingerprint(f.algorithm.clone(), f.value.to_uppercase());
+    }
+    media
 }
 
 pub(crate) fn get_peer_direction(media: &MediaDescription) -> RTCRtpTransceiverDirection {

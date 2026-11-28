@@ -26,8 +26,7 @@ fn peer() -> Result<RTCPeerConnection> {
         .build(Instant::now())?)
 }
 
-/// A peer with a data channel, as the app always has one: it keeps a live section (and so the
-/// ICE details) in the SDP when every media line is rejected.
+/// A peer with a data channel, as the app always has one.
 fn peer_with_channel() -> Result<RTCPeerConnection> {
     let mut pc = peer()?;
     pc.create_data_channel("app", None)?;
@@ -214,6 +213,31 @@ fn stopping_a_slot_rejects_its_line_on_both_sides() -> Result<()> {
     );
     assert_eq!(negotiation_needed(&mut offerer), 0);
     assert_eq!(negotiation_needed(&mut answerer), 0);
+    Ok(())
+}
+
+#[test]
+fn a_stopped_line_keeps_the_ice_details() -> Result<()> {
+    let mut offerer = peer()?;
+    let mut answerer = peer()?;
+    let slot = offerer.add_transceiver_from_kind(RtpCodecKind::Video, None)?;
+    answerer.add_track(video_track("camera"))?;
+    negotiate(&mut offerer, &mut answerer)?;
+
+    offerer.rtp_transceiver(slot).unwrap().stop()?;
+    let (offer, answer) = negotiate(&mut offerer, &mut answerer)?;
+    for sdp in [&offer, &answer] {
+        assert_eq!(sections(sdp), ["video 0"]);
+        assert!(sdp.contains("a=fingerprint:"), "{sdp}");
+        for section in media_sections(sdp) {
+            for attribute in ["a=ice-ufrag:", "a=ice-pwd:", "a=setup:"] {
+                assert!(
+                    section.contains(attribute),
+                    "{attribute} missing in {section}"
+                );
+            }
+        }
+    }
     Ok(())
 }
 
