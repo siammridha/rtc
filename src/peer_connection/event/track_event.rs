@@ -96,6 +96,9 @@ pub struct RTCTrackEventInit {
 /// 3. `OnClosing` - Track is starting to close
 /// 4. `OnClose` - Track is fully closed
 ///
+/// Between `OnOpen` and `OnClose`, `OnMute` and `OnUnmute` mark the remote peer stopping and
+/// resuming sending on the track's line.
+///
 /// # Examples
 ///
 /// ## Handling track lifecycle
@@ -189,6 +192,16 @@ pub enum RTCTrackEvent {
     ///
     /// The track is no longer usable and resources should be cleaned up.
     OnClose(MediaStreamTrackId),
+
+    /// The remote peer stopped sending on the track's line, by direction or by stopping it.
+    ///
+    /// As in a browser, the track is removed from its streams and muted, but not ended.
+    OnMute(MediaStreamTrackId),
+
+    /// The remote peer sends on the track's line again.
+    ///
+    /// As in a browser, the same track is added back, which fires the track event again.
+    OnUnmute(MediaStreamTrackId),
 }
 
 impl Default for RTCTrackEvent {

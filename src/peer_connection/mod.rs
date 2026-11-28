@@ -1240,6 +1240,7 @@ impl RTCPeerConnection {
 
                 self.rtp_transceivers[i].set_current_direction(direction);
             }
+            self.update_remote_tracks();
 
             if let Some(remote_description) = self.remote_description().cloned()
                 && let Some(parsed_remote_description) = remote_description.parsed.as_ref()
@@ -1448,7 +1449,7 @@ impl RTCPeerConnection {
                             if let Some(i) =
                                 RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
                             {
-                                self.stop_transceiver(i)?;
+                                self.stop_transceiver_by_remote(i)?;
                             }
                             continue;
                         }
@@ -1529,7 +1530,7 @@ impl RTCPeerConnection {
                             if let Some(i) =
                                 RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
                             {
-                                self.stop_transceiver(i)?;
+                                self.stop_transceiver_by_remote(i)?;
                             }
                             continue;
                         }
@@ -1564,6 +1565,7 @@ impl RTCPeerConnection {
                             &self.media_engine,
                         )?;
                     }
+                    self.update_remote_tracks();
                 }
             }
 

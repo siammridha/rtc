@@ -800,6 +800,42 @@ impl RTCPeerConnection {
         Ok(())
     }
 
+    /// A remote description rejected the transceiver's line: its track is removed, then ended
+    /// (W3C "set the RTCSessionDescription", step 4.6.8.3).
+    pub(crate) fn stop_transceiver_by_remote(&mut self, id: RTCRtpTransceiverId) -> Result<()> {
+        self.set_remote_track_muted(id, true);
+        self.stop_transceiver(id)
+    }
+
+    /// Removes a track whose line the remote peer no longer sends on, and adds it back once it
+    /// sends again ("process the removal/addition of a remote track"). Runs once an answer has
+    /// set the current directions.
+    pub(super) fn update_remote_tracks(&mut self) {
+        for id in 0..self.rtp_transceivers.len() {
+            let receiving = self.rtp_transceivers[id].current_direction().has_recv();
+            self.set_remote_track_muted(id, !receiving);
+        }
+    }
+
+    fn set_remote_track_muted(&mut self, id: RTCRtpTransceiverId, muted: bool) {
+        let transceiver = &mut self.rtp_transceivers[id];
+        if transceiver.stopped() || transceiver.remote_muted() == muted {
+            return;
+        }
+        let Some(track_id) = transceiver.opened_track_id() else {
+            return;
+        };
+        transceiver.set_remote_muted(muted);
+        let event = if muted {
+            RTCTrackEvent::OnMute(track_id)
+        } else {
+            RTCTrackEvent::OnUnmute(track_id)
+        };
+        self.pipeline_context
+            .event_outs
+            .push_back(RTCPeerConnectionEvent::OnTrack(event));
+    }
+
     /// Removes the stopped transceivers whose "m=" section the stable state no longer uses
     /// (W3C "set the RTCSessionDescription", step 4.6.9).
     fn remove_rejected_transceivers(&mut self) {
