@@ -321,6 +321,7 @@ impl RTCPeerConnection {
                 RTCMessageInternal::Rtp(RTPMessage::TrackPacket(track_packet)) => {
                     match track_packet.packet {
                         Packet::Rtp(packet) => {
+                            self.unmute_remote_track(&track_packet.track_id);
                             Some(RTCMessage::RtpPacket(track_packet.track_id, packet))
                         }
                         Packet::Rtcp(packet) => {

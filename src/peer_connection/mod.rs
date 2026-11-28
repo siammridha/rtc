@@ -797,16 +797,17 @@ impl RTCPeerConnection {
 
         // Staging, not restarting: the offer must advertise fresh ICE credentials, but JSEP
         // requires `createOffer` to be free of side effects, and inbound STUN is still being
-        // validated against the current ufrag/pwd. `set_local_description` applies the restart.
-        // `restart_ice` stays requested until an offer carrying it is applied, so an offer that is
-        // discarded or rolled back leaves it pending, as in the spec.
+        // validated against the current ufrag/pwd. The answer to the offer applies the restart.
+        // `restart_ice` stays requested until then, so an offer that is discarded or rolled back
+        // leaves it pending, as in the spec. Staged credentials are kept, so a later offer carries
+        // the same ones as the offer already set.
         let is_ice_restart_requested = self
             .ice_restart_requested
             .as_ref()
             .is_some_and(|options| options.ice_restart)
             || options.take().is_some_and(|options| options.ice_restart);
 
-        if is_ice_restart_requested {
+        if is_ice_restart_requested && !self.ice_transport().has_pending_restart() {
             self.stage_ice_restart()?;
         }
 
@@ -1173,9 +1174,15 @@ impl RTCPeerConnection {
             return Err(Error::ErrConnectionClosed);
         }
 
-        // Apply an ICE restart staged by `create_offer`. A no-op if none was staged, so an offer
-        // that was created and then discarded leaves the existing session untouched.
-        if self.ice_transport().has_pending_restart() {
+        // An offer's restart gathers now but waits for the answer, so the old session keeps
+        // working and a rollback goes back to it.
+        if local_description.sdp_type == RTCSdpType::Offer {
+            self.ice_transport_mut().begin_restart_gathering();
+        } else if matches!(
+            local_description.sdp_type,
+            RTCSdpType::Answer | RTCSdpType::Pranswer
+        ) && self.ice_transport().has_pending_restart()
+        {
             self.apply_ice_restart(now)?;
             self.ice_restart_requested = None;
         }
@@ -1572,7 +1579,11 @@ impl RTCPeerConnection {
             let (remote_ufrag, remote_pwd, candidates) =
                 extract_ice_details(parsed_remote_description)?;
 
-            if is_renegotiation
+            if is_renegotiation && we_offer && self.ice_transport().has_pending_restart() {
+                self.apply_ice_restart(now)?;
+                self.ice_transport_mut()
+                    .set_remote_credentials(remote_ufrag.clone(), remote_pwd.clone())?;
+            } else if is_renegotiation
                 && self
                     .ice_transport()
                     .have_remote_credentials_change(&remote_ufrag, &remote_pwd)

@@ -332,6 +332,51 @@ fn an_ice_restart_asks_to_renegotiate() -> Result<()> {
 }
 
 #[test]
+fn a_rolled_back_ice_restart_stays_pending() -> Result<()> {
+    let mut a = peer_with_channel()?;
+    let mut b = peer()?;
+    let (before, _) = negotiate(&mut a, &mut b)?;
+    negotiation_needed(&mut a);
+
+    a.restart_ice();
+    assert_eq!(negotiation_needed(&mut a), 1);
+    let offer = a.create_offer(None)?;
+    a.set_local_description(Instant::now(), offer)?;
+    a.set_local_description(Instant::now(), RTCSessionDescription::rollback(None)?)?;
+    assert_eq!(
+        negotiation_needed(&mut a),
+        1,
+        "the rolled-back restart asks to renegotiate"
+    );
+    let ufrag = |sdp: &str| {
+        sdp.lines()
+            .find(|l| l.starts_with("a=ice-ufrag"))
+            .map(str::to_owned)
+    };
+
+    let (_, answer) = negotiate(&mut b, &mut a)?;
+    assert_eq!(
+        ufrag(&answer),
+        ufrag(&before),
+        "the rollback goes back to the old ICE details"
+    );
+    assert_eq!(
+        negotiation_needed(&mut a),
+        1,
+        "the restart still waits once stable"
+    );
+
+    let (after, _) = negotiate(&mut a, &mut b)?;
+    assert_ne!(ufrag(&after), ufrag(&before), "the next offer restarts ICE");
+    assert_eq!(
+        negotiation_needed(&mut a),
+        0,
+        "done once the restart is negotiated"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_data_section_keeps_its_creation_order() -> Result<()> {
     let mut a = peer_with_channel()?;
     let mut b = peer()?;

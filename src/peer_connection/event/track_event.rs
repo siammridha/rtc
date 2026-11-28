@@ -96,8 +96,8 @@ pub struct RTCTrackEventInit {
 /// 3. `OnClosing` - Track is starting to close
 /// 4. `OnClose` - Track is fully closed
 ///
-/// Between `OnOpen` and `OnClose`, `OnMute` and `OnUnmute` mark the remote peer stopping and
-/// resuming sending on the track's line.
+/// Between `OnOpen` and `OnClose`, `OnRemove` and `OnAddBack` mark the remote peer stopping and
+/// resuming sending on the track's line, and `OnMute` and `OnUnmute` follow whether media flows.
 ///
 /// # Examples
 ///
@@ -195,12 +195,20 @@ pub enum RTCTrackEvent {
 
     /// The remote peer stopped sending on the track's line, by direction or by stopping it.
     ///
-    /// As in a browser, the track is removed from its streams and muted, but not ended.
-    OnMute(MediaStreamTrackId),
+    /// As in a browser, the track is removed from its streams, but not ended. `OnMute` follows
+    /// unless the track is already muted.
+    OnRemove(MediaStreamTrackId),
 
     /// The remote peer sends on the track's line again.
     ///
-    /// As in a browser, the same track is added back, which fires the track event again.
+    /// As in a browser, the same track is added back, which fires the track event again. It stays
+    /// muted until `OnUnmute`.
+    OnAddBack(MediaStreamTrackId),
+
+    /// The track stopped getting media: its line was removed.
+    OnMute(MediaStreamTrackId),
+
+    /// The track gets media again: the first RTP packet after it was added back arrived.
     OnUnmute(MediaStreamTrackId),
 }
 

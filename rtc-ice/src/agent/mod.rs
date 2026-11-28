@@ -147,6 +147,8 @@ pub struct Agent {
     pub(crate) ufrag_pwd: UfragPwd,
 
     pub(crate) local_candidates: Vec<Candidate>,
+    /// How many local candidates came before the staged restart's offer was set.
+    pub(crate) restart_candidates_from: Option<usize>,
     pub(crate) remote_candidates: Vec<Candidate>,
     pub(crate) candidate_pairs: Vec<CandidatePair>,
     pub(crate) nominated_pair: Option<usize>,
@@ -357,6 +359,7 @@ impl Agent {
             ufrag_pwd: UfragPwd::default(),
 
             local_candidates: vec![],
+            restart_candidates_from: None,
             remote_candidates: vec![],
 
             // LRU of outbound Binding request Transaction IDs
@@ -696,6 +699,21 @@ impl Agent {
         Ok(())
     }
 
+    /// Drops the credentials staged by [`Agent::generate_restart_credentials`], keeping the
+    /// current ones.
+    pub fn discard_pending_restart(&mut self) {
+        self.ufrag_pwd.pending_local_credentials = None;
+        self.restart_candidates_from = None;
+    }
+
+    /// Marks the staged restart's offer as set, so the candidates gathered from now on belong to
+    /// the restart and survive [`Agent::apply_restart`] even when it discards local candidates.
+    pub fn begin_restart_gathering(&mut self) {
+        if self.has_pending_restart() && self.restart_candidates_from.is_none() {
+            self.restart_candidates_from = Some(self.local_candidates.len());
+        }
+    }
+
     /// Whether [`Agent::generate_restart_credentials`] has staged a restart that is not yet applied.
     pub fn has_pending_restart(&self) -> bool {
         self.ufrag_pwd.pending_local_credentials.is_some()
@@ -718,7 +736,14 @@ impl Agent {
         self.candidate_pairs = vec![];
 
         self.set_selected_pair(Some(now), None);
-        self.delete_all_candidates(keep_local_candidates);
+        match self.restart_candidates_from.take() {
+            Some(from) if !keep_local_candidates => {
+                self.local_candidates
+                    .drain(..from.min(self.local_candidates.len()));
+                self.delete_all_candidates(true);
+            }
+            _ => self.delete_all_candidates(keep_local_candidates),
+        }
         self.start(now);
 
         // Restart is used by NewAgent. Accept/Connect should be used to move to checking

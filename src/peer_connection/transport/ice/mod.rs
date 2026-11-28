@@ -225,6 +225,16 @@ impl IceTransport {
         self.agent.has_pending_restart()
     }
 
+    /// Drops a staged ICE restart, keeping the current credentials.
+    pub(crate) fn discard_pending_restart(&mut self) {
+        self.agent.discard_pending_restart();
+    }
+
+    /// Marks the staged restart's offer as set; see [`Agent::begin_restart_gathering`].
+    pub(crate) fn begin_restart_gathering(&mut self) {
+        self.agent.begin_restart_gathering();
+    }
+
     /// Applies a staged ICE restart, restarting the agent's timers at `now`.
     pub(crate) fn apply_restart(
         &mut self,

@@ -564,6 +564,7 @@ impl RTCPeerConnection {
                                 // Undo the transceiver associations/creations made by the
                                 // now-abandoned offer (RFC 9429, Section 5.7).
                                 self.rollback_transceivers()?;
+                                self.ice_transport_mut().discard_pending_restart();
                             }
                             next_state
                         }
@@ -612,6 +613,10 @@ impl RTCPeerConnection {
                                 sd.sdp_type,
                             );
                             if next_state.is_ok() {
+                                // Before reaching stable, which asks again while it is requested.
+                                if self.ice_transport().has_pending_restart() {
+                                    self.ice_restart_requested = None;
+                                }
                                 let pending_local_description =
                                     self.pending_local_description.take();
 
@@ -803,7 +808,7 @@ impl RTCPeerConnection {
     /// A remote description rejected the transceiver's line: its track is removed, then ended
     /// (W3C "set the RTCSessionDescription", step 4.6.8.3).
     pub(crate) fn stop_transceiver_by_remote(&mut self, id: RTCRtpTransceiverId) -> Result<()> {
-        self.set_remote_track_muted(id, true);
+        self.set_remote_track_removed(id, true);
         self.stop_transceiver(id)
     }
 
@@ -813,27 +818,55 @@ impl RTCPeerConnection {
     pub(super) fn update_remote_tracks(&mut self) {
         for id in 0..self.rtp_transceivers.len() {
             let receiving = self.rtp_transceivers[id].current_direction().has_recv();
-            self.set_remote_track_muted(id, !receiving);
+            self.set_remote_track_removed(id, !receiving);
         }
     }
 
-    fn set_remote_track_muted(&mut self, id: RTCRtpTransceiverId, muted: bool) {
+    fn set_remote_track_removed(&mut self, id: RTCRtpTransceiverId, removed: bool) {
         let transceiver = &mut self.rtp_transceivers[id];
-        if transceiver.stopped() || transceiver.remote_muted() == muted {
+        if transceiver.stopped() || transceiver.remote_removed() == removed {
             return;
         }
         let Some(track_id) = transceiver.opened_track_id() else {
             return;
         };
-        transceiver.set_remote_muted(muted);
-        let event = if muted {
-            RTCTrackEvent::OnMute(track_id)
+        transceiver.set_remote_removed(removed);
+        let mute = removed && !transceiver.remote_muted();
+        if mute {
+            transceiver.set_remote_muted(true);
+        }
+        let event = if removed {
+            RTCTrackEvent::OnRemove(track_id.clone())
         } else {
-            RTCTrackEvent::OnUnmute(track_id)
+            RTCTrackEvent::OnAddBack(track_id.clone())
         };
+        let events = &mut self.pipeline_context.event_outs;
+        events.push_back(RTCPeerConnectionEvent::OnTrack(event));
+        if mute {
+            events.push_back(RTCPeerConnectionEvent::OnTrack(RTCTrackEvent::OnMute(
+                track_id,
+            )));
+        }
+    }
+
+    /// Unmutes a track added back once its first packet arrives, as a browser does.
+    pub(super) fn unmute_remote_track(
+        &mut self,
+        track_id: &crate::media_stream::track::MediaStreamTrackId,
+    ) {
+        let Some(transceiver) = self.rtp_transceivers.iter_mut().find(|t| {
+            t.remote_muted()
+                && !t.remote_removed()
+                && t.opened_track_id().as_ref() == Some(track_id)
+        }) else {
+            return;
+        };
+        transceiver.set_remote_muted(false);
         self.pipeline_context
             .event_outs
-            .push_back(RTCPeerConnectionEvent::OnTrack(event));
+            .push_back(RTCPeerConnectionEvent::OnTrack(RTCTrackEvent::OnUnmute(
+                track_id.clone(),
+            )));
     }
 
     /// Removes the stopped transceivers whose "m=" section the stable state no longer uses

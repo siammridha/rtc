@@ -39,7 +39,9 @@ pub(crate) struct RTCRtpTransceiverInternal {
     /// one). It stays in the list so ids don't shift, but is gone from the API, as in the spec's
     /// "remove the transceiver from the set of transceivers".
     removed: bool,
-    /// The remote peer stopped sending on this line after its track opened (`OnMute` fired).
+    /// The remote peer stopped sending on this line after its track opened (`OnRemove` fired).
+    remote_removed: bool,
+    /// Its track is muted (`OnMute` fired) and waits for a packet after being added back.
     remote_muted: bool,
     /// Whether this transceiver was implicitly created while applying a remote offer
     /// (as opposed to being created by the application via `add_track`/`add_transceiver_*`).
@@ -89,6 +91,7 @@ impl RTCRtpTransceiverInternal {
             preferred_codecs: vec![],
             stopped: false,
             removed: false,
+            remote_removed: false,
             remote_muted: false,
             created_by_remote_description: false,
         }
@@ -272,6 +275,14 @@ impl RTCRtpTransceiverInternal {
 
     pub(crate) fn set_removed(&mut self) {
         self.removed = true;
+    }
+
+    pub(crate) fn remote_removed(&self) -> bool {
+        self.remote_removed
+    }
+
+    pub(crate) fn set_remote_removed(&mut self, removed: bool) {
+        self.remote_removed = removed;
     }
 
     pub(crate) fn remote_muted(&self) -> bool {
