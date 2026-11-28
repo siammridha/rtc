@@ -253,6 +253,9 @@ impl<'a> InterceptorHandler<'a> {
         rtx_payload_type: PayloadType,
     ) -> Option<(SSRC, PayloadType)> {
         self.rtp_transceivers.iter().find_map(|transceiver| {
+            if transceiver.stopped() {
+                return None;
+            }
             let receiver = transceiver.receiver().as_ref()?;
             resolve_rtx_primary(
                 receiver.get_coding_parameters(),
@@ -274,7 +277,9 @@ impl<'a> InterceptorHandler<'a> {
                 .iter_mut()
                 .enumerate()
                 .find(|(_, transceiver)| {
-                    if let Some(receiver) = transceiver.receiver() {
+                    if transceiver.stopped() {
+                        false
+                    } else if let Some(receiver) = transceiver.receiver() {
                         receiver.get_coding_parameters().iter().any(|coding| {
                             coding.ssrc.is_some_and(|coding_ssrc| coding_ssrc == ssrc)
                         })
@@ -433,6 +438,9 @@ impl<'a> InterceptorHandler<'a> {
         let Some(transceiver) = self.rtp_transceivers.first_mut() else {
             return false;
         };
+        if !transceiver.direction().has_recv() {
+            return false;
+        }
         // Get kind and mid before borrowing receiver mutably
         let kind = transceiver.kind();
         let mid = transceiver.mid().clone().unwrap_or_default();
@@ -519,10 +527,11 @@ impl<'a> InterceptorHandler<'a> {
                 .iter_mut()
                 .enumerate()
                 .find(|(_, transceiver)| {
-                    transceiver
-                        .mid()
-                        .as_deref()
-                        .is_some_and(|t_mid| t_mid == mid)
+                    !transceiver.stopped()
+                        && transceiver
+                            .mid()
+                            .as_deref()
+                            .is_some_and(|t_mid| t_mid == mid)
                 })
         else {
             return false;

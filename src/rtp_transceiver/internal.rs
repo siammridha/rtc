@@ -35,6 +35,10 @@ pub(crate) struct RTCRtpTransceiverInternal {
     current_direction: RTCRtpTransceiverDirection,
     preferred_codecs: Vec<RTCRtpCodecParameters>,
     stopped: bool,
+    /// Stopped, and its "m=" section is rejected in the current descriptions (or it never had
+    /// one). It stays in the list so ids don't shift, but is gone from the API, as in the spec's
+    /// "remove the transceiver from the set of transceivers".
+    removed: bool,
     /// Whether this transceiver was implicitly created while applying a remote offer
     /// (as opposed to being created by the application via `add_track`/`add_transceiver_*`).
     /// Used by rollback (RFC 9429, Section 5.7): transceivers created by a remote offer that
@@ -77,15 +81,12 @@ impl RTCRtpTransceiverInternal {
             } else {
                 None
             },
-            receiver: if init.direction.has_recv() {
-                Some(RTCRtpReceiverInternal::new(kind, vec![]))
-            } else {
-                None
-            },
+            receiver: Some(RTCRtpReceiverInternal::new(kind, vec![])),
             direction: init.direction,
             current_direction: RTCRtpTransceiverDirection::Unspecified,
             preferred_codecs: vec![],
             stopped: false,
+            removed: false,
             created_by_remote_description: false,
         }
     }
@@ -260,6 +261,27 @@ impl RTCRtpTransceiverInternal {
 
     pub(crate) fn stopped(&self) -> bool {
         self.stopped
+    }
+
+    pub(crate) fn removed(&self) -> bool {
+        self.removed
+    }
+
+    pub(crate) fn set_removed(&mut self) {
+        self.removed = true;
+    }
+
+    /// The receiving track's id, once its first RTP packet has fired `OnOpen`.
+    pub(crate) fn opened_track_id(&self) -> Option<String> {
+        let track = self.receiver.as_ref()?.track();
+        track
+            .ssrcs()
+            .any(|ssrc| {
+                track
+                    .get_codec_by_ssrc(ssrc)
+                    .is_some_and(|codec| !codec.mime_type.is_empty())
+            })
+            .then(|| track.track_id().clone())
     }
 
     /// Returns whether this transceiver was implicitly created while applying a remote offer.

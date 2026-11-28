@@ -273,8 +273,8 @@ use crate::peer_connection::sdp::session_description::RTCSessionDescription;
 use crate::peer_connection::sdp::{
     extract_fingerprint, extract_ice_details, get_application_media,
     get_application_media_section_max_message_size, get_application_media_section_sctp_port,
-    get_mid_value, get_peer_direction, has_ice_trickle_option, is_lite_set, sdp_type::RTCSdpType,
-    update_sdp_origin,
+    get_mid_value, get_peer_direction, has_ice_trickle_option, is_lite_set, is_rejected,
+    sdp_type::RTCSdpType, update_sdp_origin,
 };
 use crate::peer_connection::state::RTCIceGatheringState;
 use crate::peer_connection::state::ice_connection_state::RTCIceConnectionState;
@@ -749,6 +749,11 @@ pub struct RTCPeerConnection {
     pub(super) rtp_transceivers: Vec<RTCRtpTransceiverInternal>,
 
     greater_mid: isize,
+    /// How many transceivers existed when the first data channel was made: the data section
+    /// goes after them in the first offer, so it keeps its creation order as in a browser.
+    data_section_index: Option<usize>,
+    /// The data section's mid, given out with the transceivers' so the two never clash.
+    data_mid: Option<String>,
     sdp_origin: Origin,
     last_offer: String,
     last_answer: String,
@@ -793,9 +798,11 @@ impl RTCPeerConnection {
         // Staging, not restarting: the offer must advertise fresh ICE credentials, but JSEP
         // requires `createOffer` to be free of side effects, and inbound STUN is still being
         // validated against the current ufrag/pwd. `set_local_description` applies the restart.
+        // `restart_ice` stays requested until an offer carrying it is applied, so an offer that is
+        // discarded or rolled back leaves it pending, as in the spec.
         let is_ice_restart_requested = self
             .ice_restart_requested
-            .take()
+            .as_ref()
             .is_some_and(|options| options.ice_restart)
             || options.take().is_some_and(|options| options.ice_restart);
 
@@ -823,19 +830,48 @@ impl RTCPeerConnection {
                 }
             }
         }
-        for transceiver in &mut self.rtp_transceivers {
-            if let Some(mid) = transceiver.mid()
-                && !mid.is_empty()
+        let remote_media = self
+            .current_remote_description
+            .as_ref()
+            .and_then(|d| d.parsed.as_ref())
+            .map(|parsed| parsed.media_descriptions.as_slice())
+            .unwrap_or_default();
+        let remote_mids = remote_media
+            .iter()
+            .filter_map(|m| get_mid_value(m).map(String::as_str));
+        let local_mids = self
+            .rtp_transceivers
+            .iter()
+            .filter_map(|t| t.mid().as_deref());
+        for mid in remote_mids.chain(local_mids) {
+            if let Ok(numeric_mid) = mid.parse::<isize>()
+                && numeric_mid > self.greater_mid
             {
-                if let Ok(numeric_mid) = mid.parse::<isize>()
-                    && numeric_mid > self.greater_mid
-                {
-                    self.greater_mid = numeric_mid;
-                }
-            } else {
+                self.greater_mid = numeric_mid;
+            }
+        }
+        let remote_has_data = remote_media.iter().any(|m| m.is_webrtc_datachannel());
+        let data_section_index = (self.data_mid.is_none()
+            && !remote_has_data
+            && !self.data_channels.is_empty())
+        .then(|| {
+            self.data_section_index
+                .unwrap_or(self.rtp_transceivers.len())
+        });
+        for (i, transceiver) in self.rtp_transceivers.iter_mut().enumerate() {
+            if data_section_index == Some(i) {
+                self.greater_mid += 1;
+                self.data_mid = Some(self.greater_mid.to_string());
+            }
+            if transceiver.mid().as_ref().is_none_or(|mid| mid.is_empty()) && !transceiver.stopped()
+            {
                 self.greater_mid += 1;
                 transceiver.set_mid(format!("{}", self.greater_mid))?;
             }
+        }
+        if data_section_index.is_some() && self.data_mid.is_none() {
+            self.greater_mid += 1;
+            self.data_mid = Some(self.greater_mid.to_string());
         }
 
         let mut d = if self.current_remote_description.is_none() {
@@ -1141,6 +1177,7 @@ impl RTCPeerConnection {
         // that was created and then discarded leaves the existing session untouched.
         if self.ice_transport().has_pending_restart() {
             self.apply_ice_restart(now)?;
+            self.ice_restart_requested = None;
         }
 
         // JSEP 5.4
@@ -1175,7 +1212,7 @@ impl RTCPeerConnection {
                     _ => return Err(Error::ErrPeerConnLocalDescriptionWithoutMidValue),
                 };
 
-                if media.is_webrtc_datachannel() {
+                if media.is_webrtc_datachannel() || is_rejected(media) {
                     continue;
                 }
 
@@ -1292,6 +1329,15 @@ impl RTCPeerConnection {
         self.populate_local_candidates(self.pending_local_description.as_ref())
     }
 
+    /// Returns the signaling state.
+    ///
+    /// # Specification
+    ///
+    /// See [signalingState](https://www.w3.org/TR/webrtc/#dom-peerconnection-signalingstate)
+    pub fn signaling_state(&self) -> RTCSignalingState {
+        self.signaling_state
+    }
+
     /// Returns whether the remote peer supports trickle ICE.
     ///
     /// This value is determined from the remote SDP description after `set_remote_description()`
@@ -1398,6 +1444,15 @@ impl RTCPeerConnection {
                             continue;
                         }
 
+                        if is_rejected(media) {
+                            if let Some(i) =
+                                RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
+                            {
+                                self.stop_transceiver(i)?;
+                            }
+                            continue;
+                        }
+
                         let kind = RtpCodecKind::from(media.media_name.media.as_str());
                         let direction = get_peer_direction(media);
                         if kind == RtpCodecKind::Unspecified
@@ -1409,10 +1464,6 @@ impl RTCPeerConnection {
                         let transceiver = if let Some(i) =
                             RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
                         {
-                            if direction == RTCRtpTransceiverDirection::Inactive {
-                                self.rtp_transceivers[i]
-                                    .stop(&self.media_engine, &mut self.interceptor)?;
-                            }
                             Some(&mut self.rtp_transceivers[i])
                         } else {
                             RTCPeerConnection::satisfy_type_and_direction(
@@ -1423,28 +1474,6 @@ impl RTCPeerConnection {
                         };
 
                         if let Some(transceiver) = transceiver {
-                            if direction == RTCRtpTransceiverDirection::Recvonly {
-                                if transceiver.direction() == RTCRtpTransceiverDirection::Sendrecv {
-                                    transceiver.set_direction(RTCRtpTransceiverDirection::Sendonly);
-                                } else if transceiver.direction()
-                                    == RTCRtpTransceiverDirection::Recvonly
-                                {
-                                    transceiver.set_direction(RTCRtpTransceiverDirection::Inactive);
-                                }
-                            } else if direction == RTCRtpTransceiverDirection::Sendrecv {
-                                if transceiver.direction() == RTCRtpTransceiverDirection::Sendonly {
-                                    transceiver.set_direction(RTCRtpTransceiverDirection::Sendrecv);
-                                } else if transceiver.direction()
-                                    == RTCRtpTransceiverDirection::Inactive
-                                {
-                                    transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
-                                }
-                            } else if direction == RTCRtpTransceiverDirection::Sendonly
-                                && transceiver.direction() == RTCRtpTransceiverDirection::Inactive
-                            {
-                                transceiver.set_direction(RTCRtpTransceiverDirection::Recvonly);
-                            }
-
                             transceiver.set_codec_preferences_from_remote_description(
                                 media,
                                 &self.media_engine,
@@ -1454,18 +1483,11 @@ impl RTCPeerConnection {
                                 transceiver.set_mid(mid_value.to_string())?;
                             }
                         } else {
-                            let local_direction =
-                                if direction == RTCRtpTransceiverDirection::Recvonly {
-                                    RTCRtpTransceiverDirection::Sendonly
-                                } else {
-                                    RTCRtpTransceiverDirection::Recvonly
-                                };
-
                             let mut transceiver = RTCRtpTransceiverInternal::new(
                                 kind,
                                 None,
                                 RTCRtpTransceiverInit {
-                                    direction: local_direction,
+                                    direction: RTCRtpTransceiverDirection::Recvonly,
                                     streams: vec![],
                                     send_encodings: vec![],
                                 },
@@ -1500,6 +1522,15 @@ impl RTCPeerConnection {
                         };
 
                         if media.is_webrtc_datachannel() {
+                            continue;
+                        }
+
+                        if is_rejected(media) {
+                            if let Some(i) =
+                                RTCPeerConnection::find_by_mid(mid_value, &self.rtp_transceivers)
+                            {
+                                self.stop_transceiver(i)?;
+                            }
                             continue;
                         }
 
@@ -1800,6 +1831,7 @@ impl RTCPeerConnection {
     /// See [restartIce](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-restartice)
     pub fn restart_ice(&mut self) {
         self.ice_restart_requested = Some(RTCOfferOptions { ice_restart: true });
+        self.trigger_negotiation_needed();
     }
 
     /// Returns the current configuration of this peer connection.
@@ -1978,6 +2010,8 @@ impl RTCPeerConnection {
 
         // The registry assigns the handle. Note this happens before any dial: the channel is
         // addressable from the moment it exists, whether or not it has a stream id yet.
+        self.data_section_index
+            .get_or_insert(self.rtp_transceivers.len());
         let id = self
             .data_channels
             .insert(RTCDataChannelInternal::new(params));
@@ -2036,7 +2070,7 @@ impl RTCPeerConnection {
         self.rtp_transceivers
             .iter()
             .enumerate()
-            .filter(|(_, transceiver)| transceiver.direction().has_send())
+            .filter(|(_, transceiver)| !transceiver.removed() && transceiver.direction().has_send())
             .map(|(id, _)| RTCRtpSenderId(id))
     }
 
@@ -2052,7 +2086,7 @@ impl RTCPeerConnection {
         self.rtp_transceivers
             .iter()
             .enumerate()
-            .filter(|(_, transceiver)| transceiver.direction().has_recv())
+            .filter(|(_, transceiver)| !transceiver.removed() && transceiver.direction().has_recv())
             .map(|(id, _)| RTCRtpReceiverId(id))
     }
 
@@ -2064,8 +2098,12 @@ impl RTCPeerConnection {
     /// # Specification
     ///
     /// See [getTransceivers](https://www.w3.org/TR/webrtc/#dom-peerconnection-gettranseceivers)
-    pub fn get_transceivers(&self) -> impl Iterator<Item = RTCRtpTransceiverId> {
-        0..self.rtp_transceivers.len()
+    pub fn get_transceivers(&self) -> impl Iterator<Item = RTCRtpTransceiverId> + use<'_> {
+        self.rtp_transceivers
+            .iter()
+            .enumerate()
+            .filter(|(_, transceiver)| !transceiver.removed())
+            .map(|(id, _)| id)
     }
 
     /// Adds a media track to the peer connection.
@@ -2308,7 +2346,7 @@ impl RTCPeerConnection {
                 }
                 transceiver
             }
-            RTCRtpTransceiverDirection::Recvonly => {
+            RTCRtpTransceiverDirection::Recvonly | RTCRtpTransceiverDirection::Inactive => {
                 RTCRtpTransceiverInternal::new(kind, None, init)
             }
             _ => return Err(Error::ErrPeerConnAddTransceiverFromKindSupport),
@@ -2877,8 +2915,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(pc.signaling_state, RTCSignalingState::Stable);
-        assert!(
-            pc.rtp_transceivers.is_empty(),
+        assert_eq!(
+            pc.get_transceivers().count(),
+            0,
             "transceivers created by a rolled-back remote offer must be removed"
         );
     }
@@ -2947,7 +2986,7 @@ mod tests {
         // The video transceiver (no track) is removed; the audio transceiver with the attached
         // track is kept but disassociated (mid cleared) so a future offer can re-add it.
         assert_eq!(
-            pc.rtp_transceivers.len(),
+            pc.get_transceivers().count(),
             1,
             "transceiver with a track attached via add_track must not be removed"
         );
@@ -3055,7 +3094,7 @@ mod tests {
         // The audio transceiver with the attached track must survive (disassociated), while the
         // remote-created video transceiver must be gone.
         assert_eq!(
-            pc.rtp_transceivers.len(),
+            pc.get_transceivers().count(),
             1,
             "the add_track transceiver must survive rollback; the remote one must be removed"
         );

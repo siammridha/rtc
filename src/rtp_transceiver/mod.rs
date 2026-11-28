@@ -337,12 +337,12 @@ impl RTCRtpTransceiver<'_> {
     ///
     /// See [RTCRtpTransceiver.stop()](https://www.w3.org/TR/webrtc/#dom-rtcrtptransceiver-stop).
     pub fn stop(&mut self) -> Result<()> {
-        // peer_connection is mutable borrow, its rtp_transceivers won't be resized,
-        // so, [self.id] here is safe.
-        self.peer_connection.rtp_transceivers[self.id].stop(
-            &self.peer_connection.media_engine,
-            &mut self.peer_connection.interceptor,
-        )
+        if self.peer_connection.rtp_transceivers[self.id].stopped() {
+            return Ok(());
+        }
+        self.peer_connection.stop_transceiver(self.id)?;
+        self.peer_connection.trigger_negotiation_needed();
+        Ok(())
     }
 
     /// Sets the preferred codec list for this transceiver.
@@ -442,7 +442,7 @@ mod tests {
         offerer
             .rtp_transceiver(tid)
             .expect("transceiver exists")
-            .set_direction(RTCRtpTransceiverDirection::Inactive);
+            .set_direction(RTCRtpTransceiverDirection::Sendrecv);
 
         assert_eq!(
             count_negotiation_needed(&mut offerer),

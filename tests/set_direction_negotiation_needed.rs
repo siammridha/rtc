@@ -77,12 +77,13 @@ fn test_set_direction_updates_negotiation_needed_flag() -> Result<(), Box<dyn st
         RTCRtpTransceiverDirection::Recvonly,
     );
 
-    // Changing the direction (recvonly -> inactive) must update the negotiation-needed flag
-    // (spec step 6), firing exactly one negotiation-needed event.
+    // Changing the direction (recvonly -> sendrecv) must update the negotiation-needed flag
+    // (spec step 6), firing exactly one negotiation-needed event. Inactive would not: the
+    // answer already settled this slot as inactive, since the answerer had nothing to send.
     offerer
         .rtp_transceiver(transceiver_id)
         .expect("transceiver should exist")
-        .set_direction(RTCRtpTransceiverDirection::Inactive);
+        .set_direction(RTCRtpTransceiverDirection::Sendrecv);
 
     assert_eq!(
         count_negotiation_needed(&mut offerer),
@@ -95,7 +96,7 @@ fn test_set_direction_updates_negotiation_needed_flag() -> Result<(), Box<dyn st
     offerer
         .rtp_transceiver(transceiver_id)
         .expect("transceiver should exist")
-        .set_direction(RTCRtpTransceiverDirection::Inactive);
+        .set_direction(RTCRtpTransceiverDirection::Sendrecv);
 
     assert_eq!(
         count_negotiation_needed(&mut offerer),

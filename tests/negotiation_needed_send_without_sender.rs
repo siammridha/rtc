@@ -3,9 +3,10 @@
 //! `check_negotiation_needed` implements the W3C "check if negotiation is needed" steps. Its
 //! step 5.3.1 compares the msid of each send-direction transceiver against the one in the
 //! current local description. A transceiver can hold a send direction without holding a
-//! sender — answering a `recvonly` offer creates one implicitly with direction `sendonly`,
-//! and `remove_track` leaves one behind — and such a transceiver has no track, hence no msid
-//! for that step to compare and nothing a renegotiation could settle.
+//! sender — `remove_track` leaves one behind — and such a transceiver has no track, hence no
+//! msid for that step to compare and nothing a renegotiation could settle. Answering a
+//! `recvonly` offer creates a `recvonly` transceiver (RFC 9429, Section 5.10), and its answer
+//! is `inactive`; that must settle too.
 //!
 //! Reporting "negotiation needed" for it fires `OnNegotiationNeededEvent` every time the
 //! connection returns to a stable signaling state. Since the follow-up negotiation cannot
@@ -64,7 +65,7 @@ fn test_recvonly_answer_without_track_settles() -> Result<(), Box<dyn std::error
     offerer.add_transceiver_from_kind(RtpCodecKind::Video, None)?;
     negotiate(&mut offerer, &mut answerer)?;
 
-    // The answerer's transceiver is the shape under test: send-capable, no sender.
+    // The answerer's transceiver is the shape under test: implicitly created, no sender.
     let transceiver_id = answerer
         .get_transceivers()
         .next()
@@ -74,8 +75,8 @@ fn test_recvonly_answer_without_track_settles() -> Result<(), Box<dyn std::error
         .expect("transceiver should exist");
     assert_eq!(
         transceiver.direction(),
-        RTCRtpTransceiverDirection::Sendonly,
-        "answering a recvonly offer yields a sendonly transceiver",
+        RTCRtpTransceiverDirection::Recvonly,
+        "answering a recvonly offer yields a recvonly transceiver",
     );
     assert!(
         transceiver.sender().is_none(),
