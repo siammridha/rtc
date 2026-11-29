@@ -989,7 +989,8 @@ impl RTCPeerConnection {
     /// # DTLS Role Selection
     ///
     /// The answer automatically determines the appropriate DTLS role:
-    /// - Uses `answering_dtls_role` from settings if configured
+    /// - Keeps the role already agreed in an earlier offer/answer, as browsers do
+    /// - Otherwise uses `answering_dtls_role` from settings if configured
     /// - Defaults to `Client` (active) for lower latency
     /// - Uses `Server` (passive) if remote is ICE-Lite
     ///
@@ -1018,7 +1019,13 @@ impl RTCPeerConnection {
             return Err(Error::ErrIncorrectSignalingState);
         }
 
-        let mut connection_role = self.setting_engine.answering_dtls_role.to_connection_role();
+        let agreed_role = self.dtls_transport().role();
+        let mut connection_role =
+            if matches!(agreed_role, RTCDtlsRole::Client | RTCDtlsRole::Server) {
+                agreed_role.to_connection_role()
+            } else {
+                self.setting_engine.answering_dtls_role.to_connection_role()
+            };
         // RFC 5763 §5: "The answerer MUST use either a setup attribute value of setup:active or
         // setup:passive." `actpass` is an offer-only value, so an answering role of
         // `RTCDtlsRole::Auto` — which maps to it — means "no preference" and has to be resolved
