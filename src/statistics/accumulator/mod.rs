@@ -543,8 +543,8 @@ impl RTCStatsAccumulator {
             .entry(format!("RTCIceCandidatePair_{}_{}", local_id, remote_id))
             .or_insert_with(|| IceCandidatePairAccumulator {
                 transport_id: self.transport.transport_id.clone(),
-                local_candidate_id: local_id.to_string(),
-                remote_candidate_id: remote_id.to_string(),
+                local_candidate_id: format!("RTCLocalIceCandidate_{local_id}"),
+                remote_candidate_id: format!("RTCRemoteIceCandidate_{remote_id}"),
                 ..Default::default()
             })
     }

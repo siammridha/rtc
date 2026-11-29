@@ -11,9 +11,9 @@ use crate::rtp_transceiver::rtp_sender::RtpCodecKind;
 use crate::rtp_transceiver::{RTCRtpReceiverId, RTCRtpSenderId};
 use crate::statistics::StatsSelector;
 use crate::statistics::accumulator::{
-    CodecStatsAccumulator, DataChannelStatsAccumulator, IceCandidatePairAccumulator,
-    InboundRtpStreamAccumulator, OutboundRtpStreamAccumulator, PeerConnectionStatsAccumulator,
-    RTCStatsAccumulator, TransportStatsAccumulator,
+    CodecStatsAccumulator, DataChannelStatsAccumulator, IceCandidateAccumulator,
+    IceCandidatePairAccumulator, InboundRtpStreamAccumulator, OutboundRtpStreamAccumulator,
+    PeerConnectionStatsAccumulator, RTCStatsAccumulator, TransportStatsAccumulator,
 };
 use crate::statistics::report::{RTCStatsReport, RTCStatsReportEntry};
 use crate::statistics::stats::RTCStatsType;
@@ -1092,6 +1092,29 @@ fn test_stats_selector_no_matching_streams() {
 
     // Should also have no transport (since no streams reference it)
     assert!(report.transport().is_none());
+}
+
+/// A candidate pair points at its candidates' own stats ids, as browsers' stats do.
+#[test]
+fn test_candidate_pair_points_at_its_candidates_stats_ids() {
+    let now = Instant::now();
+    let mut master = RTCStatsAccumulator::new();
+    master.register_local_candidate(
+        "RTCLocalIceCandidate_a".to_string(),
+        IceCandidateAccumulator::default(),
+    );
+    master.register_remote_candidate(
+        "RTCRemoteIceCandidate_b".to_string(),
+        IceCandidateAccumulator::default(),
+    );
+    master.get_or_create_candidate_pair("a", "b");
+
+    let report = master.snapshot(now);
+    let pair = report.candidate_pairs().next().expect("a candidate pair");
+    assert_eq!(pair.local_candidate_id, "RTCLocalIceCandidate_a");
+    assert_eq!(pair.remote_candidate_id, "RTCRemoteIceCandidate_b");
+    assert!(report.contains(&pair.local_candidate_id));
+    assert!(report.contains(&pair.remote_candidate_id));
 }
 
 /// Test that filtered stats include ICE candidates.
