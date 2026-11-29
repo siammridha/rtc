@@ -191,8 +191,9 @@ use crate::media_stream::track::MediaStreamTrack;
 use crate::peer_connection::RTCPeerConnection;
 use crate::peer_connection::message::{RTCMessage, TaggedRTCMessage};
 use crate::peer_connection::transport::RTCDtlsTransport;
-use crate::rtp_transceiver::RTCRtpSenderId;
+use crate::rtp_transceiver::{PayloadType, RTCRtpSenderId, SSRC};
 use log::trace;
+use rtp_codec::{CodecMatch, codec_parameters_fuzzy_search};
 use sansio::Protocol;
 use shared::error::{Error, Result};
 use std::time::Instant;
@@ -330,6 +331,15 @@ impl RTCRtpSender<'_> {
             .as_mut()
             .unwrap()
             .get_parameters(&self.peer_connection.media_engine)
+    }
+
+    /// The payload type agreed for the codec the track sends on `ssrc`, as a browser picks it for
+    /// its encoder. `None` if the sender does not send on `ssrc`, or no agreed codec matches.
+    pub fn payload_type(&mut self, ssrc: SSRC) -> Option<PayloadType> {
+        let codec = self.track().codec(ssrc)?.clone();
+        let (agreed, codec_match) =
+            codec_parameters_fuzzy_search(&codec, &self.get_parameters().rtp_parameters.codecs);
+        (codec_match != CodecMatch::None).then_some(agreed.payload_type)
     }
 
     /// Replaces the currently sent track with a new media track.
