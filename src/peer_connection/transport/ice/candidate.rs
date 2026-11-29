@@ -119,6 +119,10 @@ pub struct RTCIceCandidate {
     pub relay_protocol: RTCIceServerTransportProtocol,
     /// The URL of the STUN/TURN server used to gather this candidate, if any.
     pub url: Option<String>,
+    /// The mid of the bundled media line this candidate belongs to (W3C `sdpMid`).
+    pub sdp_mid: Option<String>,
+    /// The index of the bundled media line this candidate belongs to (W3C `sdpMLineIndex`).
+    pub sdp_mline_index: Option<u16>,
 }
 
 /// Conversion for ice_candidates
@@ -152,6 +156,8 @@ impl From<&Candidate> for RTCIceCandidate {
             related_port,
             relay_protocol: Default::default(),
             url: c.url().map(|u| u.to_string()),
+            sdp_mid: None,
+            sdp_mline_index: None,
         }
     }
 }
@@ -224,8 +230,8 @@ impl RTCIceCandidate {
 
         Ok(RTCIceCandidateInit {
             candidate: format!("candidate:{}", candidate.marshal()),
-            sdp_mid: Some("".to_owned()),
-            sdp_mline_index: Some(0u16),
+            sdp_mid: self.sdp_mid.clone(),
+            sdp_mline_index: self.sdp_mline_index,
             username_fragment: None,
             url: None,
         })

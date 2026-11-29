@@ -1557,13 +1557,14 @@ impl RTCPeerConnection {
             return Ok(());
         }
 
-        let rtc_candidate = self
+        let mut rtc_candidate = self
             .ice_transport()
             .agent
             .get_local_candidates()
             .last()
             .map(RTCIceCandidate::from)
             .ok_or_else(|| Error::Other("local candidate missing after registration".to_owned()))?;
+        (rtc_candidate.sdp_mid, rtc_candidate.sdp_mline_index) = self.bundled_media_line();
 
         // Register local candidate with stats accumulator
         let candidate_id = format!("RTCLocalIceCandidate_{}", rtc_candidate.id);
@@ -1583,6 +1584,34 @@ impl RTCPeerConnection {
             ));
 
         Ok(())
+    }
+
+    /// The mid and index of the media line that carries the bundle (the first mid in the local
+    /// `BUNDLE` group), which a local candidate is signaled for, as browsers do.
+    fn bundled_media_line(&self) -> (Option<String>, Option<u16>) {
+        let Some(parsed) = self
+            .pending_local_description
+            .as_ref()
+            .or(self.current_local_description.as_ref())
+            .and_then(|description| description.parsed.as_ref())
+        else {
+            return (None, Some(0));
+        };
+        let tag = parsed
+            .attribute("group")
+            .and_then(|group| group.strip_prefix("BUNDLE "))
+            .and_then(|mids| mids.split_whitespace().next());
+        let line = parsed
+            .media_descriptions
+            .iter()
+            .enumerate()
+            .find(|(_, media)| {
+                tag.is_none_or(|tag| get_mid_value(media).map(String::as_str) == Some(tag))
+            });
+        match line {
+            Some((index, media)) => (get_mid_value(media).cloned(), u16::try_from(index).ok()),
+            None => (None, Some(0)),
+        }
     }
 
     /// Update STUN transaction stats from the ICE agent to the stats accumulator.
