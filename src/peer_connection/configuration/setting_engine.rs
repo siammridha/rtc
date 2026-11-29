@@ -250,7 +250,7 @@ pub struct Candidates {
 ///
 /// Larger windows provide better protection against packet reordering
 /// but consume more memory. Set to 0 to disable replay protection (not recommended).
-#[derive(Default, Copy, Clone)]
+#[derive(Copy, Clone)]
 pub struct ReplayProtection {
     /// DTLS replay protection window size (in packets).
     pub dtls: usize,
@@ -260,6 +260,18 @@ pub struct ReplayProtection {
 
     /// SRTCP replay protection window size (in packets).
     pub srtcp: usize,
+}
+
+impl Default for ReplayProtection {
+    /// SRTP defaults to Safari's and Chrome's 1024; the others to 0, which leaves each
+    /// protocol's own default.
+    fn default() -> Self {
+        Self {
+            dtls: 0,
+            srtp: 1024,
+            srtcp: 0,
+        }
+    }
 }
 
 /// Maximum message size for SCTP data channels.
@@ -1450,6 +1462,11 @@ mod tests {
             SettingEngine::default().multicast_dns.mode,
             MulticastDnsMode::QueryOnly
         );
+    }
+
+    #[test]
+    fn test_default_srtp_replay_window_is_safaris_1024() {
+        assert_eq!(SettingEngine::default().replay_protection.srtp, 1024);
     }
 
     #[test]
