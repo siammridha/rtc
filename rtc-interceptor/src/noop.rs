@@ -2,6 +2,8 @@
 
 use crate::Interceptor;
 use crate::{Attribute, Packet, StreamInfo, TaggedPacket};
+use rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
+use rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use sansio::Protocol;
 use shared::error::Error;
 use std::collections::VecDeque;
@@ -16,6 +18,9 @@ use std::time::Instant;
 /// NACK is answered by the responder, transport-wide feedback drives the bandwidth estimate.
 /// Handing it onward by default would give an application a stream of control traffic it did not
 /// ask for and cannot act on, mixed in with its media — so by default it stops here.
+///
+/// Keyframe requests (PLI and FIR) are the exception: they always go on, alone, to the sender
+/// they are about, so its encoder can answer with a keyframe, as in a browser.
 ///
 /// An application that *does* read RTCP puts an interceptor of its own in the chain and has it
 /// attach [`Attribute::DeliverToApplication`] to the packets it wants. That makes delivery a
@@ -90,6 +95,13 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for NoopInterceptor {
         // Anything else ends here.
         if msg.message.has(&Attribute::DeliverToApplication) {
             self.read_queue.push_back(msg);
+        } else if let Packet::Rtcp(packets) = &mut msg.message.packet
+            && packets
+                .iter()
+                .any(|packet| is_keyframe_request(packet.as_ref()))
+        {
+            packets.retain(|packet| is_keyframe_request(packet.as_ref()));
+            self.read_queue.push_back(msg);
         } else if !msg.message.attributes.is_empty() {
             msg.message.packet = Packet::Rtcp(Vec::new());
             self.read_queue.push_back(msg);
@@ -109,6 +121,11 @@ impl Protocol<TaggedPacket, TaggedPacket, ()> for NoopInterceptor {
     fn poll_write(&mut self) -> Option<Self::Wout> {
         self.write_queue.pop_front()
     }
+}
+
+fn is_keyframe_request(packet: &dyn rtcp::Packet) -> bool {
+    let packet = packet.as_any();
+    packet.is::<PictureLossIndication>() || packet.is::<FullIntraRequest>()
 }
 
 impl Interceptor for NoopInterceptor {
@@ -271,6 +288,32 @@ mod carrier_tests {
             }),
             "but the attribute must survive"
         );
+    }
+
+    /// A keyframe request goes on to the sender's encoder without being asked for, and alone:
+    /// the report it arrived with still stops here.
+    #[test]
+    fn a_keyframe_request_reaches_the_application_alone() {
+        let mut chain = Registry::new().build();
+        let mut request = annotated(None);
+        if let Packet::Rtcp(packets) = &mut request.message.packet {
+            packets.push(Box::new(
+                rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication {
+                    sender_ssrc: 0,
+                    media_ssrc: 0x1234,
+                },
+            ));
+        }
+        chain.handle_read(request).unwrap();
+
+        let delivered = chain
+            .poll_read()
+            .expect("the keyframe request must get through");
+        let Packet::Rtcp(packets) = &delivered.message.packet else {
+            panic!("not RTCP");
+        };
+        assert_eq!(packets.len(), 1, "the report must be left out");
+        assert!(is_keyframe_request(packets[0].as_ref()));
     }
 
     /// A report nobody annotated is still dropped, exactly as before.

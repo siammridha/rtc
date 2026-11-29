@@ -52,8 +52,9 @@
 //! carrying [`Attribute`]s that say what happened to it on the way. No interceptor holds a
 //! reference to another; [`Registry`] assembles the list and walks it. [`Registry::build`] appends
 //! [`NoopInterceptor`] last, so inbound RTCP stops before the application — control traffic the
-//! interceptors act on is not media the caller asked for. An interceptor that wants a particular
-//! packet delivered anyway attaches [`Attribute::DeliverToApplication`] to it.
+//! interceptors act on is not media the caller asked for. Keyframe requests (PLI and FIR) are the
+//! exception: they always reach the sender they are about, as in a browser. An interceptor that
+//! wants another packet delivered attaches [`Attribute::DeliverToApplication`] to it.
 //!
 //! # Direction
 //!

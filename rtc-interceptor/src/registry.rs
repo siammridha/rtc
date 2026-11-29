@@ -382,7 +382,8 @@ impl Registry {
 
     /// Assemble the interceptor chain.
     ///
-    /// [`NoopInterceptor`] is appended last, so every chain ends the inbound RTCP path. That is a
+    /// [`NoopInterceptor`] is appended last, so every chain ends the inbound RTCP path (all but
+    /// keyframe requests, which always reach the sender they are about). That is a
     /// property of a chain rather than something a caller opts into: left out, an application would
     /// get a stream of control traffic it never asked for, and the omission would look like working
     /// code.
