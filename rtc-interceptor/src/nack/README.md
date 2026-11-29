@@ -179,8 +179,8 @@ This section compares this sans-I/O implementation with the async-based webrtc c
 | **NACK Generation**  | Background `tokio::spawn` loop                    | `handle_timeout()` triggers `generate_nacks()` |
 
 **Key Difference**: This sans-I/O implementation adds `max_nacks_per_packet` to limit
-retransmission attempts per missing sequence number. This prevents infinite NACK loops
-for permanently lost packets.
+retransmission attempts per missing sequence number. It defaults to 100, as libwebrtc
+(and so Safari) does. This prevents infinite NACK loops for permanently lost packets.
 
 ### NACK Responder Comparison
 

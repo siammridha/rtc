@@ -44,7 +44,8 @@ impl Default for NackGeneratorBuilder {
             size: 512,
             interval: Duration::from_millis(100),
             skip_last_n: 0,
-            max_nacks_per_packet: 0,
+            // libwebrtc's kMaxNackRetries, as Safari uses.
+            max_nacks_per_packet: 100,
         }
     }
 }
@@ -80,7 +81,7 @@ impl NackGeneratorBuilder {
 
     /// Set the maximum number of NACKs to send per missing packet.
     ///
-    /// Set to 0 (default) for unlimited NACKs.
+    /// Defaults to 100, as browsers do. Set to 0 for unlimited NACKs.
     pub fn with_max_nacks_per_packet(mut self, max: u16) -> Self {
         self.max_nacks_per_packet = max;
         self

@@ -174,6 +174,44 @@ fn test_nack_generator_detects_packet_loss() {
 }
 
 #[test]
+fn test_nack_generator_asks_for_a_lost_packet_at_most_100_times_by_default() {
+    let interval = Duration::from_millis(100);
+    let mut chain = Registry::new()
+        .with(Slot::NackGenerator, NackGeneratorBuilder::new().build())
+        .build();
+
+    let ssrc = 0x12345678;
+    chain.bind_remote_stream(&nack_stream_info(ssrc));
+
+    let base_time = Instant::now();
+    for seq in [0u16, 2] {
+        let pkt = create_rtp_packet_with_time(base_time, ssrc, seq, seq as u32 * 3000, 500);
+        chain.handle_read(pkt).unwrap();
+    }
+    while chain.poll_read().is_some() {}
+
+    let mut asked = 0;
+    for tick in 1..=150 {
+        chain.handle_timeout(base_time + interval * tick).unwrap();
+        while let Some(pkt) = chain.poll_write() {
+            if let Packet::Rtcp(rtcp_packets) = &pkt.message.packet {
+                for rtcp_pkt in rtcp_packets {
+                    if let Some(nack) = rtcp_pkt
+                        .as_any()
+                        .downcast_ref::<rtcp::transport_feedbacks::transport_layer_nack::TransportLayerNack>()
+                        && nack.nacks.iter().any(|pair| pair.packet_list().contains(&1))
+                    {
+                        asked += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(asked, 100);
+}
+
+#[test]
 fn test_nack_generator_no_nack_for_sequential_packets() {
     let mut chain = Registry::new()
         .with(
