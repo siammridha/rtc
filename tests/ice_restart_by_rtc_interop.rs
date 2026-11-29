@@ -141,12 +141,12 @@ async fn test_ice_restart_by_rtc_interop() -> Result<()> {
         let _guard = rt.enter();
 
         // Bind UDP socket
-        let socket = rt.block_on(async {
+        let mut socket = rt.block_on(async {
             UdpSocket::bind("127.0.0.1:0")
                 .await
                 .expect("Failed to bind socket")
         });
-        let local_addr = socket.local_addr()?;
+        let mut local_addr = socket.local_addr()?;
         log::info!("RTC bound to {}", local_addr);
 
         // Create RTC peer connection
@@ -373,7 +373,16 @@ async fn test_ice_restart_by_rtc_interop() -> Result<()> {
                                 continue;
                             }
 
-                            // Add local candidate
+                            // The restart drops the old candidates, so gather anew on a new
+                            // socket, as a browser does.
+                            socket = rt.block_on(async {
+                                UdpSocket::bind("127.0.0.1:0")
+                                    .await
+                                    .expect("Failed to bind socket")
+                            });
+                            local_addr = socket.local_addr()?;
+                            log::info!("RTC rebound to {} for restart", local_addr);
+
                             let candidate_config = CandidateHostConfig {
                                 base_config: CandidateConfig {
                                     network: "udp".to_owned(),

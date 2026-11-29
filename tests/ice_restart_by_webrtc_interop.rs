@@ -145,8 +145,8 @@ async fn test_ice_restart_interop() -> Result<()> {
     log::info!("WebRTC peer set local description");
 
     // Create rtc peer (answerer)
-    let rtc_socket = UdpSocket::bind("127.0.0.1:0").await?;
-    let rtc_local_addr = rtc_socket.local_addr()?;
+    let mut rtc_socket = UdpSocket::bind("127.0.0.1:0").await?;
+    let mut rtc_local_addr = rtc_socket.local_addr()?;
     log::info!("RTC peer bound to {}", rtc_local_addr);
 
     let rtc_setting_engine = SettingEngineBuilder::new()
@@ -487,6 +487,25 @@ async fn test_ice_restart_interop() -> Result<()> {
     // Process restart on rtc peer
     rtc_pc.set_remote_description(Instant::now(), rtc_restart_offer)?;
     log::info!("RTC peer set remote description for restart");
+
+    // The restart dropped the old candidates, so gather anew on a new socket, as a browser does.
+    rtc_socket = UdpSocket::bind("127.0.0.1:0").await?;
+    rtc_local_addr = rtc_socket.local_addr()?;
+    log::info!("RTC peer rebound to {} for restart", rtc_local_addr);
+    let rtc_restart_candidate = CandidateHostConfig {
+        base_config: CandidateConfig {
+            network: "udp".to_owned(),
+            address: rtc_local_addr.ip().to_string(),
+            port: rtc_local_addr.port(),
+            component: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .new_candidate_host()?;
+    rtc_pc.add_local_candidate(
+        rtc::peer_connection::transport::RTCIceCandidate::from(&rtc_restart_candidate).to_json()?,
+    )?;
 
     let rtc_restart_answer = rtc_pc.create_answer(None)?;
     log::info!("RTC peer created restart answer");

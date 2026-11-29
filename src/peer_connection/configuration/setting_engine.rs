@@ -218,7 +218,7 @@ impl Default for MulticastDNS {
 ///
 /// Controls which types of candidates are gathered, NAT mappings,
 /// and custom network filtering.
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Candidates {
     /// Enable ICE Lite mode (only respond to connectivity checks, don't initiate).
     pub ice_lite: bool,
@@ -244,6 +244,22 @@ pub struct Candidates {
     /// Allow gathering loopback candidates (useful for some VM configurations).
     /// Note: This is non-standard per RFC 8445.
     pub include_loopback_candidate: bool,
+}
+
+impl Default for Candidates {
+    fn default() -> Self {
+        Self {
+            ice_lite: false,
+            ice_network_types: Vec::new(),
+            nat_1to1_ips: Vec::new(),
+            nat_1to1_ip_candidate_type: RTCIceCandidateType::default(),
+            username_fragment: String::new(),
+            password: String::new(),
+            // Browsers gather anew on an ICE restart.
+            discard_local_candidates_during_ice_restart: true,
+            include_loopback_candidate: false,
+        }
+    }
 }
 
 /// Replay attack protection window sizes.
@@ -1088,13 +1104,12 @@ impl SettingEngineBuilder {
 
     /// Discards previously gathered local candidates when an ICE restart is applied.
     ///
-    /// By default the restarted generation keeps its local candidates, which avoids re-gathering
-    /// addresses that are usually still valid. [RFC 8445 §9] describes a restart as flushing all
-    /// state except the roles and gathering anew, so keeping them is an optimisation rather than
-    /// the specified behaviour — it is sound only while the underlying sockets outlive the
-    /// restart.
+    /// By default the restarted generation discards its local candidates and gathers anew, as
+    /// browsers do and as [RFC 8445 §9] describes a restart. Keeping them avoids re-gathering
+    /// addresses that are usually still valid, but it is sound only while the underlying sockets
+    /// outlive the restart.
     ///
-    /// Set this when they do not. If the transport rebinds its sockets as part of recovery — for
+    /// Keep the default when they do not. If the transport rebinds its sockets as part of recovery — for
     /// example an application that replaces its UDP sockets after the platform invalidated them —
     /// the retained candidates name addresses nothing is bound to any more. Connectivity checks
     /// are then written for a local address with no socket behind it and silently go nowhere, so
@@ -1102,7 +1117,7 @@ impl SettingEngineBuilder {
     ///
     /// # Parameters
     ///
-    /// * `discard` - `true` to drop local candidates on restart, `false` (default) to keep them
+    /// * `discard` - `true` (default) to drop local candidates on restart, `false` to keep them
     ///
     /// # Examples
     ///
@@ -1110,9 +1125,9 @@ impl SettingEngineBuilder {
     /// use rtc::peer_connection::configuration::setting_engine::SettingEngineBuilder;
     ///
     /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// // Pairs with a transport that rebinds its sockets during ICE restart.
+    /// // Only for a transport whose sockets outlive an ICE restart.
     /// let setting_engine = SettingEngineBuilder::new()
-    ///     .with_discard_local_candidates_during_ice_restart(true)
+    ///     .with_discard_local_candidates_during_ice_restart(false)
     ///     .build();
     /// # Ok(())
     /// # }
@@ -1462,6 +1477,11 @@ mod tests {
             SettingEngine::default().multicast_dns.mode,
             MulticastDnsMode::QueryOnly
         );
+    }
+
+    #[test]
+    fn test_default_ice_restart_discards_local_candidates_as_safari_does() {
+        assert!(SettingEngine::default().discard_local_candidates_during_ice_restart());
     }
 
     #[test]
